@@ -78,7 +78,7 @@ pub struct CreateCanvasParams {
     #[schemars(description = "Height of the canvas in pixels")]
     pub height: u32,
     #[schemars(description = "Background red channel (0-255)")]
-    #[serde(default = "default_alpha")]
+    #[serde(default)]
     pub r: u8,
     #[schemars(description = "Background green channel (0-255)")]
     #[serde(default)]
@@ -86,8 +86,8 @@ pub struct CreateCanvasParams {
     #[schemars(description = "Background blue channel (0-255)")]
     #[serde(default)]
     pub b: u8,
-    #[schemars(description = "Background alpha channel (0-255). 0 = transparent, 255 = opaque")]
-    #[serde(default = "default_alpha")]
+    #[schemars(description = "Background alpha channel (0-255). 0 = transparent, 255 = opaque. Default 0 (transparent)")]
+    #[serde(default)]
     pub a: u8,
 }
 
@@ -142,6 +142,142 @@ pub struct GetPixelParams {
 pub struct SessionIdParam {
     #[schemars(description = "Session ID")]
     pub session_id: String,
+}
+
+// ---- Milestone 2: drawing tools ----
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FloodFillParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "X coordinate to start fill")]
+    pub x: u32,
+    #[schemars(description = "Y coordinate to start fill")]
+    pub y: u32,
+    #[schemars(description = "Fill red channel (0-255)")]
+    pub r: u8,
+    #[schemars(description = "Fill green channel (0-255)")]
+    pub g: u8,
+    #[schemars(description = "Fill blue channel (0-255)")]
+    pub b: u8,
+    #[schemars(description = "Fill alpha channel (0-255)")]
+    #[serde(default = "default_alpha")]
+    pub a: u8,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DrawLineParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "Start X coordinate")]
+    pub x1: u32,
+    #[schemars(description = "Start Y coordinate")]
+    pub y1: u32,
+    #[schemars(description = "End X coordinate")]
+    pub x2: u32,
+    #[schemars(description = "End Y coordinate")]
+    pub y2: u32,
+    #[schemars(description = "Line red channel (0-255)")]
+    pub r: u8,
+    #[schemars(description = "Line green channel (0-255)")]
+    pub g: u8,
+    #[schemars(description = "Line blue channel (0-255)")]
+    pub b: u8,
+    #[schemars(description = "Line alpha channel (0-255)")]
+    #[serde(default = "default_alpha")]
+    pub a: u8,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DrawRectParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "Top-left X coordinate")]
+    pub x: u32,
+    #[schemars(description = "Top-left Y coordinate")]
+    pub y: u32,
+    #[schemars(description = "Width of rectangle")]
+    pub width: u32,
+    #[schemars(description = "Height of rectangle")]
+    pub height: u32,
+    #[schemars(description = "Red channel (0-255)")]
+    pub r: u8,
+    #[schemars(description = "Green channel (0-255)")]
+    pub g: u8,
+    #[schemars(description = "Blue channel (0-255)")]
+    pub b: u8,
+    #[schemars(description = "Alpha channel (0-255)")]
+    #[serde(default = "default_alpha")]
+    pub a: u8,
+    #[schemars(description = "If true, fill the rectangle; if false, draw only the border")]
+    #[serde(default)]
+    pub filled: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DrawCircleParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "Center X coordinate")]
+    pub cx: u32,
+    #[schemars(description = "Center Y coordinate")]
+    pub cy: u32,
+    #[schemars(description = "Radius in pixels")]
+    pub radius: u32,
+    #[schemars(description = "Red channel (0-255)")]
+    pub r: u8,
+    #[schemars(description = "Green channel (0-255)")]
+    pub g: u8,
+    #[schemars(description = "Blue channel (0-255)")]
+    pub b: u8,
+    #[schemars(description = "Alpha channel (0-255)")]
+    #[serde(default = "default_alpha")]
+    pub a: u8,
+    #[schemars(description = "If true, fill the circle; if false, draw only the outline")]
+    #[serde(default)]
+    pub filled: bool,
+}
+
+// ---- Milestone 2: palette tools ----
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddPaletteColorParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "Red channel (0-255)")]
+    pub r: u8,
+    #[schemars(description = "Green channel (0-255)")]
+    pub g: u8,
+    #[schemars(description = "Blue channel (0-255)")]
+    pub b: u8,
+    #[schemars(description = "Alpha channel (0-255)")]
+    #[serde(default = "default_alpha")]
+    pub a: u8,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PaletteIndexParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "Palette color index (0-based)")]
+    pub index: usize,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetPaletteColorParams {
+    #[schemars(description = "Session ID")]
+    pub session_id: String,
+    #[schemars(description = "Palette color index to modify")]
+    pub index: usize,
+    #[schemars(description = "New red channel (0-255)")]
+    pub r: u8,
+    #[schemars(description = "New green channel (0-255)")]
+    pub g: u8,
+    #[schemars(description = "New blue channel (0-255)")]
+    pub b: u8,
+    #[schemars(description = "New alpha channel (0-255)")]
+    #[serde(default = "default_alpha")]
+    pub a: u8,
 }
 
 // ---------------------------------------------------------------------------
@@ -444,6 +580,255 @@ impl EndlessPainterServer {
 
         json_result(session.history.history_info())
     }
+
+    // ==================================================================
+    // Drawing tools (Milestone 2)
+    // ==================================================================
+
+    #[tool(description = "Flood-fill (4-connected) starting from (x,y). Replaces all contiguous pixels of the same color with the new fill color.")]
+    async fn flood_fill(
+        &self,
+        Parameters(params): Parameters<FloodFillParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        let fill_color = Color::new(params.r, params.g, params.b, params.a);
+        let count = session.flood_fill(params.x, params.y, fill_color).map_err(to_mcp_error)?;
+
+        #[derive(serde::Serialize)]
+        struct R {
+            session_id: String,
+            pixels_filled: usize,
+            message: String,
+        }
+        json_result(R {
+            session_id: params.session_id,
+            pixels_filled: count,
+            message: if count > 0 {
+                format!("Flood filled {} pixels", count)
+            } else {
+                "No pixels filled (target color == fill color)".into()
+            },
+        })
+    }
+
+    #[tool(description = "Draw a line from (x1,y1) to (x2,y2) using Bresenham's algorithm.")]
+    async fn draw_line(
+        &self,
+        Parameters(params): Parameters<DrawLineParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        let color = Color::new(params.r, params.g, params.b, params.a);
+        let count = session
+            .draw_line(params.x1, params.y1, params.x2, params.y2, color)
+            .map_err(to_mcp_error)?;
+
+        #[derive(serde::Serialize)]
+        struct R {
+            session_id: String,
+            pixels_drawn: usize,
+            message: String,
+        }
+        json_result(R {
+            session_id: params.session_id,
+            pixels_drawn: count,
+            message: format!("Line drawn — {} pixels", count),
+        })
+    }
+
+    #[tool(description = "Draw a rectangle. Set filled=true for a solid rectangle, or false for a 1px border.")]
+    async fn draw_rect(
+        &self,
+        Parameters(params): Parameters<DrawRectParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        let color = Color::new(params.r, params.g, params.b, params.a);
+        let count = session
+            .draw_rect(params.x, params.y, params.width, params.height, color, params.filled)
+            .map_err(to_mcp_error)?;
+
+        let mode = if params.filled { "filled" } else { "stroke" };
+        #[derive(serde::Serialize)]
+        struct R {
+            session_id: String,
+            pixels_drawn: usize,
+            message: String,
+        }
+        json_result(R {
+            session_id: params.session_id,
+            pixels_drawn: count,
+            message: format!("Rectangle [{mode}] — {} pixels", count),
+        })
+    }
+
+    #[tool(description = "Draw a circle. Set filled=true for a solid circle, or false for a 1px outline.")]
+    async fn draw_circle(
+        &self,
+        Parameters(params): Parameters<DrawCircleParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        let color = Color::new(params.r, params.g, params.b, params.a);
+        let count = session
+            .draw_circle(params.cx, params.cy, params.radius, color, params.filled)
+            .map_err(to_mcp_error)?;
+
+        let mode = if params.filled { "filled" } else { "stroke" };
+        #[derive(serde::Serialize)]
+        struct R {
+            session_id: String,
+            pixels_drawn: usize,
+            message: String,
+        }
+        json_result(R {
+            session_id: params.session_id,
+            pixels_drawn: count,
+            message: format!("Circle [{mode}] — {} pixels", count),
+        })
+    }
+
+    // ==================================================================
+    // Palette tools (Milestone 2)
+    // ==================================================================
+
+    #[tool(description = "Get the current palette of a session (list of colors with indices).")]
+    async fn get_palette(
+        &self,
+        Parameters(params): Parameters<SessionIdParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let sessions = self.sessions.lock().await;
+        let session = sessions
+            .get(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        #[derive(serde::Serialize)]
+        struct PaletteEntry {
+            index: usize,
+            r: u8,
+            g: u8,
+            b: u8,
+            a: u8,
+        }
+        let colors: Vec<PaletteEntry> = session
+            .palette
+            .all_colors()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| PaletteEntry {
+                index: i,
+                r: c.r,
+                g: c.g,
+                b: c.b,
+                a: c.a,
+            })
+            .collect();
+
+        #[derive(serde::Serialize)]
+        struct R {
+            session_id: String,
+            palette_name: String,
+            color_count: usize,
+            colors: Vec<PaletteEntry>,
+        }
+        json_result(R {
+            session_id: params.session_id,
+            palette_name: session.palette.name.clone(),
+            color_count: session.palette.len(),
+            colors,
+        })
+    }
+
+    #[tool(description = "Add a color to the session palette. Returns the new color's index.")]
+    async fn add_palette_color(
+        &self,
+        Parameters(params): Parameters<AddPaletteColorParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        let color = Color::new(params.r, params.g, params.b, params.a);
+        let idx = session.palette.add_color(color);
+
+        #[derive(serde::Serialize)]
+        struct R {
+            session_id: String,
+            index: usize,
+            r: u8,
+            g: u8,
+            b: u8,
+            a: u8,
+            palette_size: usize,
+        }
+        json_result(R {
+            session_id: params.session_id,
+            index: idx,
+            r: params.r,
+            g: params.g,
+            b: params.b,
+            a: params.a,
+            palette_size: session.palette.len(),
+        })
+    }
+
+    #[tool(description = "Remove a color from the session palette by index.")]
+    async fn remove_palette_color(
+        &self,
+        Parameters(params): Parameters<PaletteIndexParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        if session.palette.remove_color(params.index) {
+            text_result(format!(
+                "Removed color at index {} from palette. Palette size: {}",
+                params.index,
+                session.palette.len()
+            ))
+        } else {
+            Err(to_mcp_error(PainterError::Other(format!(
+                "Palette index out of range: {}",
+                params.index
+            ))))
+        }
+    }
+
+    #[tool(description = "Set (modify) a palette color at the given index.")]
+    async fn set_palette_color(
+        &self,
+        Parameters(params): Parameters<SetPaletteColorParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&params.session_id)
+            .ok_or_else(|| to_mcp_error(PainterError::SessionNotFound(params.session_id.clone())))?;
+
+        let new_color = Color::new(params.r, params.g, params.b, params.a);
+        match session.palette.set_color(params.index, new_color) {
+            Some(_old) => text_result(format!("Palette color {} updated", params.index)),
+            None => Err(to_mcp_error(PainterError::Other(format!(
+                "Palette index out of range: {}",
+                params.index
+            )))),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -460,10 +845,11 @@ impl ServerHandler for EndlessPainterServer {
                  \n\
                  Workflow:\n\
                  1. Use `create_canvas` or `load_image` to start an editing session.\n\
-                 2. Use `set_pixel` and `get_pixel` to modify pixels.\n\
-                 3. Use `undo` / `redo` to manage edit history.\n\
-                 4. Use `save_image` to export your work as PNG.\n\
-                 5. Use `close_session` when done.\n\
+                 2. Use `set_pixel`, `get_pixel`, `flood_fill`, `draw_line`, `draw_rect`, or `draw_circle` to modify pixels.\n\
+                 3. Use `undo` / `redo` / `get_history` to manage edit history.\n\
+                 4. Use palette tools (`get_palette`, `add_palette_color`, `remove_palette_color`, `set_palette_color`) for color management.\n\
+                 5. Use `save_image` to export your work as PNG.\n\
+                 6. Use `close_session` when done.\n\
                  \n\
                  Use `get_session_info` to check canvas state at any time.",
             )

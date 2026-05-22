@@ -2,23 +2,20 @@
 
 > 面向 AI Agent 的像素素材编辑工具，基于 Rust 实现，通过 MCP (Model Context Protocol) stdio 协议交互。
 
-**版本**: 0.1.0 | **里程碑**: M1 核心基础 ✅ | **最后更新**: 2026-05-23
+**版本**: 0.1.0 | **里程碑**: M1 核心基础 ✅ M2 绘制与颜色 ✅ | **最后更新**: 2026-05-23
 
 ---
 
 ## 目录
 
 1. [快速开始](#1-快速开始)
-   - [构建](#11-构建)
-   - [MCP 客户端配置](#12-mcp-客户端配置)
 2. [核心概念](#2-核心概念)
-   - [会话 (Session)](#21-会话-session)
-   - [颜色 (Color)](#22-颜色-color)
-   - [历史 (History)](#23-历史-history)
 3. [工具参考](#3-工具参考)
    - [画布与会话](#31-画布与会话)
    - [像素操作](#32-像素操作)
-   - [历史操作](#33-历史操作)
+   - [绘制工具](#33-绘制工具-m2)
+   - [调色板工具](#34-调色板工具-m2)
+   - [历史操作](#35-历史操作)
 4. [典型工作流](#4-典型工作流)
 5. [错误码](#5-错误码)
 6. [环境变量](#6-环境变量)
@@ -380,7 +377,213 @@ Session 'a1b2c3d4-...' closed (WARNING: unsaved changes lost)
 
 ---
 
-### 3.3 历史操作
+### 3.3 绘制工具 (M2)
+
+#### `flood_fill`
+
+区域填充（4-连通），从指定点出发替换所有连续同色像素。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `x` | u32 | ✅ | — | 起点 X 坐标 |
+| `y` | u32 | ✅ | — | 起点 Y 坐标 |
+| `r` | u8 | ✅ | — | 填充红色通道 |
+| `g` | u8 | ✅ | — | 填充绿色通道 |
+| `b` | u8 | ✅ | — | 填充蓝色通道 |
+| `a` | u8 | ❌ | 255 | 填充透明度 |
+
+**返回值**：
+```json
+{
+  "session_id": "abc123...",
+  "pixels_filled": 256,
+  "message": "Flood filled 256 pixels"
+}
+```
+
+**注意**：目标色与填充色相同时返回 `pixels_filled: 0`，不记录历史。
+
+**示例**：
+```json
+// 从 (5,5) 开始用红色填充 16×16 画布
+{ "session_id": "abc123...", "x": 5, "y": 5, "r": 255, "g": 0, "b": 0 }
+```
+
+---
+
+#### `draw_line`
+
+Bresenham 直线算法。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `x1` | u32 | ✅ | — | 起点 X |
+| `y1` | u32 | ✅ | — | 起点 Y |
+| `x2` | u32 | ✅ | — | 终点 X |
+| `y2` | u32 | ✅ | — | 终点 Y |
+| `r` | u8 | ✅ | — | 红色通道 |
+| `g` | u8 | ✅ | — | 绿色通道 |
+| `b` | u8 | ✅ | — | 蓝色通道 |
+| `a` | u8 | ❌ | 255 | 透明度 |
+
+**返回值**：
+```json
+{ "session_id": "abc123...", "pixels_drawn": 16, "message": "Line drawn — 16 pixels" }
+```
+
+**示例**：
+```json
+{ "session_id": "abc123...", "x1": 0, "y1": 0, "x2": 15, "y2": 15, "r": 0, "g": 0, "b": 0 }
+```
+
+---
+
+#### `draw_rect`
+
+绘制矩形，支持填充或描边模式。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `x` | u32 | ✅ | — | 左上角 X |
+| `y` | u32 | ✅ | — | 左上角 Y |
+| `width` | u32 | ✅ | — | 宽度 |
+| `height` | u32 | ✅ | — | 高度 |
+| `r` | u8 | ✅ | — | 红色通道 |
+| `g` | u8 | ✅ | — | 绿色通道 |
+| `b` | u8 | ✅ | — | 蓝色通道 |
+| `a` | u8 | ❌ | 255 | 透明度 |
+| `filled` | bool | ❌ | false | true=填充, false=描边(1px) |
+
+**返回值**：
+```json
+{ "session_id": "abc123...", "pixels_drawn": 64, "message": "Rectangle [filled] — 64 pixels" }
+```
+
+**示例**：
+```json
+// 填充矩形
+{ "session_id": "...", "x": 2, "y": 2, "width": 4, "height": 4, "r": 255, "g": 0, "b": 0, "filled": true }
+
+// 描边矩形边框
+{ "session_id": "...", "x": 0, "y": 0, "width": 16, "height": 16, "r": 0, "g": 0, "b": 0, "filled": false }
+```
+
+---
+
+#### `draw_circle`
+
+绘制圆形/椭圆（圆心+半径），支持填充或描边模式。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `cx` | u32 | ✅ | — | 圆心 X |
+| `cy` | u32 | ✅ | — | 圆心 Y |
+| `radius` | u32 | ✅ | — | 半径（像素） |
+| `r` | u8 | ✅ | — | 红色通道 |
+| `g` | u8 | ✅ | — | 绿色通道 |
+| `b` | u8 | ✅ | — | 蓝色通道 |
+| `a` | u8 | ❌ | 255 | 透明度 |
+| `filled` | bool | ❌ | false | true=填充, false=描边 |
+
+**返回值**：
+```json
+{ "session_id": "abc123...", "pixels_drawn": 28, "message": "Circle [stroke] — 28 pixels" }
+```
+
+**示例**：
+```json
+// 填充实心圆
+{ "session_id": "...", "cx": 8, "cy": 8, "radius": 3, "r": 255, "g": 255, "b": 0, "filled": true }
+
+// 描边圆环
+{ "session_id": "...", "cx": 16, "cy": 16, "radius": 5, "r": 0, "g": 0, "b": 0, "filled": false }
+```
+
+---
+
+### 3.4 调色板工具 (M2)
+
+#### `get_palette`
+
+获取会话的完整调色板（颜色列表及索引）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+
+**返回值**：
+```json
+{
+  "session_id": "abc123...",
+  "palette_name": "Default Pixel Art",
+  "color_count": 16,
+  "colors": [
+    { "index": 0, "r": 0, "g": 0, "b": 0, "a": 255 },
+    { "index": 1, "r": 255, "g": 255, "b": 255, "a": 255 },
+    { "index": 2, "r": 255, "g": 0, "b": 0, "a": 255 }
+  ]
+}
+```
+
+---
+
+#### `add_palette_color`
+
+向调色板追加一个新颜色，返回其索引。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `r` | u8 | ✅ | — | 红色通道 |
+| `g` | u8 | ✅ | — | 绿色通道 |
+| `b` | u8 | ✅ | — | 蓝色通道 |
+| `a` | u8 | ❌ | 255 | 透明度 |
+
+**返回值**：
+```json
+{ "session_id": "abc123...", "index": 5, "r": 128, "g": 0, "b": 255, "a": 255, "palette_size": 6 }
+```
+
+---
+
+#### `remove_palette_color`
+
+从调色板中移除指定索引的颜色。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 要删除的颜色索引（0-based） |
+
+**错误**：索引越界 → `Palette index out of range`
+
+---
+
+#### `set_palette_color`
+
+修改调色板中指定索引的颜色值。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `index` | usize | ✅ | — | 要修改的颜色索引 |
+| `r` | u8 | ✅ | — | 新红色通道 |
+| `g` | u8 | ✅ | — | 新绿色通道 |
+| `b` | u8 | ✅ | — | 新蓝色通道 |
+| `a` | u8 | ❌ | 255 | 新透明度 |
+
+**返回值**：
+```
+Palette color 3 updated
+```
+
+---
+
+### 3.5 历史操作
 
 #### `undo`
 
@@ -525,6 +728,41 @@ Session 'a1b2c3d4-...' closed (WARNING: unsaved changes lost)
 步骤 9: close_session { "session_id": "bbb-222" }
 ```
 
+### 工作流 D：Flood Fill 区域着色（M2）
+
+```
+步骤 1: create_canvas { "width": 8, "height": 8, "r": 0, "g": 0, "b": 0, "a": 255 }
+  → session_id: "fff001..."
+
+步骤 2: draw_rect { "x": 0, "y": 0, "width": 8, "height": 8, "r": 255, "g": 255, "b": 255, "filled": false }
+        （白色边框）
+
+步骤 3: flood_fill { "x": 4, "y": 4, "r": 255, "g": 255, "b": 0 }
+  → pixels_filled: 36  （内部变为黄色）
+
+步骤 4: undo
+  → 边框还在，内部恢复黑色
+```
+
+### 工作流 E：几何图形 + 调色板（M2）
+
+```
+步骤 1: create_canvas { "width": 16, "height": 16, "r": 255, "g": 255, "b": 255, "a": 255 }
+  → session_id: "geo001..."
+
+步骤 2: 构建调色板
+  add_palette_color { "r": 255, "g": 0, "b": 0 }        → index 0 (红色)
+  add_palette_color { "r": 0, "g": 0, "b": 255 }        → index 1 (蓝色)
+
+步骤 3: 绘制几何图形
+  draw_rect { "x": 0, "y": 0, "width": 16, "height": 16, "r": 255, "g": 0, "b": 0, "filled": false }
+  draw_circle { "cx": 8, "cy": 8, "radius": 4, "r": 0, "g": 0, "b": 255, "filled": true }
+        （红色边框 + 蓝色实心圆）
+
+步骤 4: save_image { "file_path": "/output/logo.png" }
+步骤 5: close_session
+```
+
 ---
 
 ## 5. 错误码
@@ -571,7 +809,7 @@ RUST_LOG=endless_painter=trace cargo run --release
 | 里程碑 | 内容 | 新增工具数 | 状态 |
 |--------|------|-----------|------|
 | M1 | 核心基础 | 11 (已完成) | ✅ |
-| M2 | 绘制与颜色 | ~8 (flood_fill, draw_line, draw_rect, draw_circle, 调色板工具) | 🔜 |
+| M2 | 绘制与颜色 | 8 (flood_fill, draw_line, draw_rect, draw_circle, 调色板×4) | ✅ |
 | M3 | 选区与变换 | ~10 (矩形/魔棒/套索选区, scale, crop, flip, rotate) | ⏳ |
 | M4 | 图层系统 | ~14 (图层增删改排序, 透明度, 混合模式, 蒙版, 调整图层) | ⏳ |
 | M5 | 动画 | ~5 (多帧管理, 帧速率, 精灵表导出) | ⏳ |

@@ -4,12 +4,13 @@ use std::time::Instant;
 use crate::canvas::{Canvas, Color};
 use crate::error::PainterError;
 use crate::history::History;
+use crate::palette::Palette;
 
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------
 
-/// An editing session holding a canvas, history, and metadata.
+/// An editing session holding a canvas, history, palette, and metadata.
 ///
 /// All mutating operations on the canvas should go through the `Session`
 /// so that history snapshots are automatically recorded.
@@ -17,13 +18,13 @@ use crate::history::History;
 /// # Future extensibility
 /// - `layers: Vec<Layer>` — added in Milestone 4
 /// - `selection: Option<Selection>` — added in Milestone 3
-/// - `palette: Palette` — added in Milestone 2
 /// - `frames: Vec<Frame>` — added in Milestone 5
 #[derive(Debug, Clone)]
 pub struct Session {
     pub id: String,
     pub canvas: Canvas,
     pub history: History,
+    pub palette: Palette,
     pub dirty: bool,
     created_at: Instant,
     last_modified: Instant,
@@ -40,6 +41,7 @@ impl Session {
             id,
             canvas,
             history,
+            palette: Palette::default(),
             dirty: false,
             created_at: Instant::now(),
             last_modified: Instant::now(),
@@ -55,6 +57,7 @@ impl Session {
             id,
             canvas,
             history,
+            palette: Palette::default(),
             dirty: false,
             created_at: Instant::now(),
             last_modified: Instant::now(),
@@ -84,6 +87,71 @@ impl Session {
     /// Get a pixel color (read-only, no history).
     pub fn get_pixel(&self, x: u32, y: u32) -> Result<Color, PainterError> {
         self.canvas.get_pixel(x, y)
+    }
+
+    /// Set a pixel using a palette index (convenience for indexed-palette workflows).
+    pub fn set_pixel_by_index(&mut self, x: u32, y: u32, palette_index: usize) -> Result<(), PainterError> {
+        let color = self.palette
+            .get_color(palette_index)
+            .copied()
+            .ok_or_else(|| PainterError::Other(format!("Palette index out of range: {palette_index}")))?;
+        self.set_pixel(x, y, color)
+    }
+
+    // ------------------------------------------------------------------
+    // Drawing primitives (Milestone 2 — with history)
+    // ------------------------------------------------------------------
+
+    /// Flood-fill (4-connected). Returns the number of pixels filled.
+    pub fn flood_fill(&mut self, x: u32, y: u32, fill_color: Color) -> Result<usize, PainterError> {
+        let count = self.canvas.flood_fill(x, y, fill_color)?;
+        if count > 0 {
+            self.history
+                .record(format!("flood fill ({x},{y}) — {count} px"), &self.canvas);
+            self.mark_modified();
+        }
+        Ok(count)
+    }
+
+    /// Draw a line (Bresenham). Returns the number of pixels drawn.
+    pub fn draw_line(
+        &mut self, x1: u32, y1: u32, x2: u32, y2: u32, color: Color,
+    ) -> Result<usize, PainterError> {
+        let count = self.canvas.draw_line(x1, y1, x2, y2, color)?;
+        if count > 0 {
+            self.history
+                .record(format!("draw line ({x1},{y1})→({x2},{y2})"), &self.canvas);
+            self.mark_modified();
+        }
+        Ok(count)
+    }
+
+    /// Draw a rectangle. Returns the number of pixels drawn.
+    pub fn draw_rect(
+        &mut self, x: u32, y: u32, w: u32, h: u32, color: Color, filled: bool,
+    ) -> Result<usize, PainterError> {
+        let mode = if filled { "filled" } else { "stroke" };
+        let count = self.canvas.draw_rect(x, y, w, h, color, filled)?;
+        if count > 0 {
+            self.history
+                .record(format!("draw rect ({x},{y}) {w}×{h} [{mode}]"), &self.canvas);
+            self.mark_modified();
+        }
+        Ok(count)
+    }
+
+    /// Draw a circle. Returns the number of pixels drawn.
+    pub fn draw_circle(
+        &mut self, cx: u32, cy: u32, r: u32, color: Color, filled: bool,
+    ) -> Result<usize, PainterError> {
+        let mode = if filled { "filled" } else { "stroke" };
+        let count = self.canvas.draw_circle(cx, cy, r, color, filled)?;
+        if count > 0 {
+            self.history
+                .record(format!("draw circle ({cx},{cy}) r={r} [{mode}]"), &self.canvas);
+            self.mark_modified();
+        }
+        Ok(count)
     }
 
     // ------------------------------------------------------------------
@@ -263,5 +331,65 @@ mod tests {
         mgr.remove(&id);
         assert!(!mgr.exists(&id));
         assert_eq!(mgr.count(), 0);
+    }
+
+    // ---- M2: drawing with history ----
+
+    #[test]
+    fn test_session_flood_fill_with_undo() {
+        let mut s = Session::new("ff".into(), 6, 6, Color::BLACK).unwrap();
+        let red = Color::new(255, 0, 0, 255);
+        let count = s.flood_fill(2, 2, red).unwrap();
+        assert_eq!(count, 36);
+        assert_eq!(s.get_pixel(0, 0).unwrap(), red);
+        assert!(s.history.can_undo());
+        // Undo → back to black
+        s.undo().unwrap();
+        assert_eq!(s.get_pixel(0, 0).unwrap(), Color::BLACK);
+        // Redo → red again
+        s.redo().unwrap();
+        assert_eq!(s.get_pixel(0, 0).unwrap(), red);
+    }
+
+    #[test]
+    fn test_session_draw_line_with_undo() {
+        let mut s = Session::new("line".into(), 8, 8, Color::WHITE).unwrap();
+        s.draw_line(0, 0, 7, 7, Color::BLACK).unwrap();
+        assert_eq!(s.get_pixel(0, 0).unwrap(), Color::BLACK);
+        assert!(s.history.can_undo());
+        s.undo().unwrap();
+        assert_eq!(s.get_pixel(0, 0).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_session_draw_rect_with_undo() {
+        let mut s = Session::new("rect".into(), 8, 8, Color::WHITE).unwrap();
+        s.draw_rect(2, 2, 3, 3, Color::BLACK, true).unwrap();
+        assert_eq!(s.get_pixel(3, 3).unwrap(), Color::BLACK);
+        s.undo().unwrap();
+        assert_eq!(s.get_pixel(3, 3).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_session_draw_circle_with_undo() {
+        let mut s = Session::new("circle".into(), 8, 8, Color::WHITE).unwrap();
+        s.draw_circle(4, 4, 2, Color::BLACK, true).unwrap();
+        assert_eq!(s.get_pixel(4, 4).unwrap(), Color::BLACK);
+        assert!(s.history.can_undo());
+        s.undo().unwrap();
+        assert_eq!(s.get_pixel(4, 4).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_session_palette_integration() {
+        let mut s = Session::new("pal".into(), 4, 4, Color::BLACK).unwrap();
+        s.palette = Palette::default_pixel_art();
+
+        // Set pixel by palette index
+        s.set_pixel_by_index(0, 0, 2).unwrap(); // red
+        assert_eq!(s.get_pixel(0, 0).unwrap(), Color::new(255, 0, 0, 255));
+
+        // Invalid index
+        assert!(s.set_pixel_by_index(0, 0, 999).is_err());
     }
 }
