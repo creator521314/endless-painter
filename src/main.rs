@@ -1,10 +1,5 @@
 mod server;
 
-use endless_painter::canvas;
-use endless_painter::error;
-use endless_painter::history;
-use endless_painter::session;
-
 use rmcp::{transport::stdio, ServiceExt};
 
 use crate::server::EndlessPainterServer;

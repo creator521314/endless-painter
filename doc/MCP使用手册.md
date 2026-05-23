@@ -2,7 +2,7 @@
 
 > 面向 AI Agent 的像素素材编辑工具，基于 Rust 实现，通过 MCP (Model Context Protocol) stdio 协议交互。
 
-**版本**: 0.1.0 | **里程碑**: M1 核心基础 ✅ M2 绘制与颜色 ✅ | **最后更新**: 2026-05-23
+**版本**: 0.1.0 | **里程碑**: M1 ✅ M2 ✅ M3 ✅ M4 ✅ | **最后更新**: 2026-05-23
 
 ---
 
@@ -14,8 +14,11 @@
    - [画布与会话](#31-画布与会话)
    - [像素操作](#32-像素操作)
    - [绘制工具](#33-绘制工具-m2)
-   - [调色板工具](#34-调色板工具-m2)
-   - [历史操作](#35-历史操作)
+   - [选区工具](#34-选区工具-m3)
+   - [变换工具](#35-变换工具-m3)
+   - [调色板工具](#36-调色板工具-m2)
+   - [历史操作](#37-历史操作)
+   - [图层工具](#38-图层工具-m4)
 4. [典型工作流](#4-典型工作流)
 5. [错误码](#5-错误码)
 6. [环境变量](#6-环境变量)
@@ -181,10 +184,10 @@ create_canvas / load_image
 |------|------|------|--------|------|
 | `width` | u32 | ✅ | — | 画布宽度（像素） |
 | `height` | u32 | ✅ | — | 画布高度（像素） |
-| `r` | u8 | ❌ | 255 | 背景红色通道 |
+| `r` | u8 | ❌ | 0 | 背景红色通道 |
 | `g` | u8 | ❌ | 0 | 背景绿色通道 |
 | `b` | u8 | ❌ | 0 | 背景蓝色通道 |
-| `a` | u8 | ❌ | 255 | 背景透明度 |
+| `a` | u8 | ❌ | 0 | 背景透明度（0=透明, 255=不透明） |
 
 **返回值**：
 ```json
@@ -199,11 +202,11 @@ create_canvas / load_image
 **示例**：
 
 ```json
-// 创建 16×16 透明画布
-{ "width": 16, "height": 16, "r": 0, "g": 0, "b": 0, "a": 0 }
+// 创建 16×16 透明画布（省略背景色即默认透明）
+{ "width": 16, "height": 16 }
 
-// 创建 32×32 白色画布（省略即默认白色）
-{ "width": 32, "height": 32 }
+// 创建 32×32 白色画布
+{ "width": 32, "height": 32, "r": 255, "g": 255, "b": 255, "a": 255 }
 ```
 
 ---
@@ -309,7 +312,16 @@ Session 'a1b2c3d4-...' closed (WARNING: unsaved changes lost)
   "redo_available": 0,
   "undo_descriptions": ["set pixel (3, 5)", "set pixel (4, 5)", "..."],
   "redo_descriptions": [],
-  "elapsed_secs": 42
+  "elapsed_secs": 42,
+  "selection_active": false,
+  "selection_pixels": 0,
+  "layer_count": 3,
+  "active_layer": 1,
+  "layers": [
+    {"index": 0, "name": "Background", "visible": true, "opacity": 1.0, "blend_mode": "normal", "has_mask": false},
+    {"index": 1, "name": "Character", "visible": true, "opacity": 1.0, "blend_mode": "normal", "has_mask": false},
+    {"index": 2, "name": "Effects", "visible": true, "opacity": 0.5, "blend_mode": "screen", "has_mask": true}
+  ]
 }
 ```
 
@@ -505,7 +517,187 @@ Bresenham 直线算法。
 
 ---
 
-### 3.4 调色板工具 (M2)
+### 3.4 选区工具 (M3)
+
+选区工具用于限定绘制/编辑操作的作用范围。当选区激活时，所有绘制操作（`set_pixel`、`flood_fill`、`draw_line`、`draw_rect`、`draw_circle`）仅在选区内生效，选区外的像素不受影响。
+
+#### `select_rect`
+
+创建矩形选区。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `x` | u32 | ✅ | 选区左上角 X |
+| `y` | u32 | ✅ | 选区左上角 Y |
+| `width` | u32 | ✅ | 选区宽度 |
+| `height` | u32 | ✅ | 选区高度 |
+
+**返回值**：`{ "session_id": "...", "pixels_selected": 256, "message": "..." }`
+
+**示例**：
+```json
+// 选择画布左上角 4×4 区域
+{ "session_id": "abc123...", "x": 0, "y": 0, "width": 4, "height": 4 }
+```
+
+---
+
+#### `select_magic_wand`
+
+魔棒选区，基于颜色容差选择连续同色区域。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | string | ✅ | — | 会话 ID |
+| `x` | u32 | ✅ | — | 种子点 X |
+| `y` | u32 | ✅ | — | 种子点 Y |
+| `tolerance` | u8 | ❌ | 0 | 容差（0=精确匹配，越大越宽松） |
+
+**返回值**：`{ "session_id": "...", "pixels_selected": 36, "tolerance": 5, "message": "..." }`
+
+**示例**：
+```json
+// 从 (5,5) 开始，选择所有与种子颜色差不多的像素
+{ "session_id": "abc123...", "x": 5, "y": 5, "tolerance": 10 }
+```
+
+---
+
+#### `select_lasso`
+
+套索/多边形选区，通过顶点列表定义选区边界。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `points` | [[u32;2]] | ✅ | 多边形顶点数组，自动闭合 |
+
+**返回值**：`{ "session_id": "...", "pixels_selected": 45, "vertices": 4, "message": "..." }`
+
+**示例**：
+```json
+// 三角形选区
+{ "session_id": "abc123...", "points": [[2,1], [1,5], [5,5]] }
+```
+
+---
+
+#### `select_all`
+
+全选画布所有像素。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+
+---
+
+#### `deselect`
+
+取消当前选区，允许编辑全部像素。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+
+---
+
+#### `invert_selection`
+
+反转当前选区（选中↔未选中互调）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+
+**错误**：无选区时调用 → `No selection`
+
+---
+
+#### `modify_selection`
+
+使用矩形对当前选区进行布尔运算。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `x` | u32 | ✅ | 矩形左上角 X |
+| `y` | u32 | ✅ | 矩形左上角 Y |
+| `width` | u32 | ✅ | 矩形宽度 |
+| `height` | u32 | ✅ | 矩形高度 |
+| `mode` | string | ✅ | 操作模式：`add`、`subtract`、`intersect` |
+
+**示例**：
+```json
+// 扩展现有选区（增加右侧 8×8 区域）
+{ "session_id": "...", "x": 8, "y": 0, "width": 8, "height": 8, "mode": "add" }
+
+// 从选区中减去中间区域
+{ "session_id": "...", "x": 4, "y": 4, "width": 8, "height": 8, "mode": "subtract" }
+```
+
+---
+
+### 3.5 变换工具 (M3)
+
+变换操作会改变画布尺寸或像素排列。缩放、裁剪、旋转后**选区会被清除**。翻转操作会保留选区并同步变换。
+
+#### `scale`
+
+缩放画布到新尺寸（最近邻采样）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `width` | u32 | ✅ | 新宽度 |
+| `height` | u32 | ✅ | 新高度 |
+
+**返回值**：`{ "session_id": "...", "width": 32, "height": 32, "message": "Canvas scaled to 32×32" }`
+
+---
+
+#### `crop`
+
+裁剪画布到指定矩形区域。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `x` | u32 | ✅ | 裁剪区域左上角 X |
+| `y` | u32 | ✅ | 裁剪区域左上角 Y |
+| `width` | u32 | ✅ | 裁剪宽度 |
+| `height` | u32 | ✅ | 裁剪高度 |
+
+---
+
+#### `flip`
+
+翻转画布（水平或垂直）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `direction` | string | ✅ | `horizontal` 或 `vertical`（或简写 `h`/`v`） |
+
+---
+
+#### `rotate`
+
+旋转画布（90°/180°/270° 顺时针）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `degrees` | u32 | ✅ | 旋转角度：`90`、`180` 或 `270` |
+
+**返回值**：`{ "session_id": "...", "degrees": 90, "width": 16, "height": 32, "message": "Canvas rotated 90° — new size 16×32" }`
+
+**注意**：90° 和 270° 旋转会交换宽高。
+
+---
+
+### 3.6 调色板工具 (M2)
 
 #### `get_palette`
 
@@ -583,7 +775,7 @@ Palette color 3 updated
 
 ---
 
-### 3.5 历史操作
+### 3.7 历史操作
 
 #### `undo`
 
@@ -655,13 +847,238 @@ Palette color 3 updated
 
 ---
 
+### 3.8 图层工具 (M4)
+
+图层系统允许在多个独立画布层上组织像素内容。`Session.canvas` 始终为所有可见图层的合成（composite）结果。支持 10 种混合模式、不透明度控制、和图层蒙版。
+
+**核心概念**：
+
+- **合成画布（Composite Canvas）**：所有绘制工具读取/写入活跃图层，操作后自动重新合成为 `canvas`。保存图像时导出合成后的结果。
+- **活跃图层**：`set_pixel`、`flood_fill`、`draw_line` 等绘制操作写入活跃图层。创建画布时自动生成 "Background" 图层。
+- **混合模式**：控制当前图层与下方图层的混合方式，逐像素计算。
+- **图层蒙版**：可选灰度画布，白色=完全显示，黑色=完全隐藏，中间值为半透明。
+
+#### `create_layer`
+
+在当前活跃图层上方创建新图层。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `name` | string | ❌ | 图层名称，默认自动生成（如 "Layer 1"） |
+
+**返回值**：`{ "session_id": "...", "index": 1, "name": "Layer 1", "layer_count": 2 }`
+
+**示例**：`{ "session_id": "abc123...", "name": "My Layer" }`
+
+---
+
+#### `delete_layer`
+
+删除指定索引的图层。不能删除最后一个图层。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 要删除的图层索引 |
+
+**返回值**：`{ "session_id": "...", "deleted": "Layer 1", "layer_count": 1 }`
+
+**错误**：删除最后一个图层 → `Cannot delete the last layer`
+
+---
+
+#### `duplicate_layer`
+
+复制指定索引的图层，副本插入其上方。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 要复制的图层索引 |
+
+**返回值**：`{ "session_id": "...", "index": 2, "name": "Character copy", "layer_count": 3 }`
+
+---
+
+#### `rename_layer`
+
+重命名指定图层。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+| `name` | string | ✅ | 新名称 |
+
+**返回值**：`{ "session_id": "...", "index": 0, "new_name": "Sky" }`
+
+---
+
+#### `reorder_layer`
+
+将图层从原索引移动到目标索引（在目标索引之前插入）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `from` | usize | ✅ | 原索引 |
+| `to` | usize | ✅ | 目标索引 |
+
+**返回值**：`{ "session_id": "...", "from": 2, "to": 0, "layer_count": 3 }`
+
+---
+
+#### `set_active_layer`
+
+设置活跃图层，后续所有绘制操作将写入该图层。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 要激活的图层索引 |
+
+**返回值**：`{ "session_id": "...", "active_layer": 1, "name": "Character" }`
+
+---
+
+#### `set_layer_opacity`
+
+设置图层的不透明度。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+| `opacity` | f32 | ✅ | 不透明度 0.0–1.0（0=完全透明，1=完全不透明） |
+
+**返回值**：`{ "session_id": "...", "index": 0, "opacity": 0.5 }`
+
+---
+
+#### `set_layer_visible`
+
+设置图层是否可见。隐藏的图层不参与合成。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+| `visible` | bool | ✅ | true=可见，false=隐藏 |
+
+**返回值**：`{ "session_id": "...", "index": 0, "visible": false }`
+
+---
+
+#### `set_layer_blend_mode`
+
+设置图层的混合模式。支持 10 种模式：
+
+| 模式名 | 效果 |
+|--------|------|
+| `normal` | 正常叠加（默认） |
+| `darken` | 变暗：取较小通道值 |
+| `multiply` | 正片叠底：颜色相乘 |
+| `lighten` | 变亮：取较大通道值 |
+| `screen` | 滤色：反相相乘再反相 |
+| `overlay` | 叠加：混合 multiply 和 screen |
+| `hard_light` | 强光：类似硬聚光灯效果 |
+| `soft_light` | 柔光：类似柔散光灯效果 |
+| `difference` | 差值：颜色相减取绝对值 |
+| `exclusion` | 排除：类似 difference 但更柔和 |
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+| `mode` | string | ✅ | 混合模式名称（大小写不敏感） |
+
+**返回值**：`{ "session_id": "...", "index": 0, "mode": "multiply" }`
+
+---
+
+#### `create_layer_mask`
+
+为指定图层创建白色蒙版（全部可见）。每个图层最多一个蒙版。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+
+**返回值**：`{ "session_id": "...", "index": 1, "message": "Mask created for layer 'Character'" }`
+
+---
+
+#### `edit_layer_mask`
+
+编辑图层蒙版像素。白色(255)=可见，黑色(0)=隐藏。蒙版通过亮度值调制图层 alpha 通道。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+| `x` | u32 | ✅ | X 坐标 |
+| `y` | u32 | ✅ | Y 坐标 |
+| `r` | u8 | ✅ | 红色通道 |
+| `g` | u8 | ✅ | 绿色通道 |
+| `b` | u8 | ✅ | 蓝色通道 |
+
+**返回值**：`{ "session_id": "...", "index": 1, "x": 3, "y": 3, "r": 0, "g": 0, "b": 0 }`
+
+**错误**：图层无蒙版 → `Layer has no mask`
+
+**示例**：`{ "session_id": "...", "index": 1, "x": 3, "y": 3, "r": 0, "g": 0, "b": 0 }` — 隐藏 (3,3) 像素
+
+---
+
+#### `remove_layer_mask`
+
+删除指定图层的蒙版。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 图层索引 |
+
+**返回值**：`{ "session_id": "...", "index": 1, "message": "Mask removed from layer 'Effects'" }`
+
+---
+
+#### `merge_layers`
+
+将指定图层向下合并（与下方图层合并为单层）。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+| `index` | usize | ✅ | 要向下合并的图层索引（必须 ≥ 1） |
+
+**返回值**：`{ "session_id": "...", "merged": "Layer 2 → Background", "layer_count": 2 }`
+
+**错误**：index=0 → `Cannot merge: already at bottom layer`
+
+---
+
+#### `flatten_image`
+
+将所有可见图层拼合为单层 "Background"，保留合成结果。
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | string | ✅ | 会话 ID |
+
+**返回值**：`{ "session_id": "...", "layers_before": 4, "message": "Image flattened to 1 layer" }`
+
+---
+
 ## 4. 典型工作流
 
 ### 工作流 A：从零绘制并导出
 
 ```
-步骤 1: create_canvas { "width": 16, "height": 16, "r": 0, "g": 0, "b": 0, "a": 0 }
-  → session_id: "abc123..."
+步骤 1: create_canvas { "width": 16, "height": 16 }
+  → session_id: "abc123..."  （默认透明背景）
 
 步骤 2: set_pixel { "session_id": "abc123...", "x": 8, "y": 8, "r": 255, "g": 0, "b": 0 }
 步骤 3: set_pixel { "session_id": "abc123...", "x": 8, "y": 9, "r": 255, "g": 0, "b": 0 }
@@ -732,7 +1149,7 @@ Palette color 3 updated
 
 ```
 步骤 1: create_canvas { "width": 8, "height": 8, "r": 0, "g": 0, "b": 0, "a": 255 }
-  → session_id: "fff001..."
+  → session_id: "fff001..."  （黑色背景）
 
 步骤 2: draw_rect { "x": 0, "y": 0, "width": 8, "height": 8, "r": 255, "g": 255, "b": 255, "filled": false }
         （白色边框）
@@ -763,6 +1180,133 @@ Palette color 3 updated
 步骤 5: close_session
 ```
 
+### 工作流 F：选区限制绘制（M3）
+
+```
+步骤 1: create_canvas { "width": 10, "height": 10, "r": 255, "g": 255, "b": 255, "a": 255 }
+  → session_id: "sel001..."  （白色背景）
+
+步骤 2: select_rect { "session_id": "sel001...", "x": 0, "y": 0, "width": 5, "height": 10 }
+  → 选中左半部分（50 像素）
+
+步骤 3: draw_rect { "session_id": "sel001...", "x": 0, "y": 0, "width": 10, "height": 10, "r": 0, "g": 0, "b": 255, "filled": true }
+  → 仅左半部分变蓝，右半部分不受影响
+
+步骤 4: deselect { "session_id": "sel001..." }
+  → 取消选区，恢复正常编辑
+```
+
+### 工作流 G：魔棒 + 旋转变换（M3）
+
+```
+步骤 1: create_canvas { "width": 8, "height": 8, "r": 0, "g": 0, "b": 0, "a": 255 }
+  → session_id: "wand001..."
+
+步骤 2: draw_rect { "session_id": "wand001...", "x": 2, "y": 2, "width": 4, "height": 4, "r": 255, "g": 0, "b": 0, "filled": true }
+  → 绘制红色 4×4 方块
+
+步骤 3: select_magic_wand { "session_id": "wand001...", "x": 3, "y": 3, "tolerance": 0 }
+  → 选中红色方块（16 像素）
+
+步骤 4: flood_fill { "session_id": "wand001...", "x": 3, "y": 3, "r": 0, "g": 255, "b": 0 }
+  → 仅选区内红色变绿色
+
+步骤 5: rotate { "session_id": "wand001...", "degrees": 90 }
+  → 旋转 90°，选区清除
+```
+
+### 工作流 H：选区布尔运算 + 裁剪（M3）
+
+```
+步骤 1: create_canvas { "width": 16, "height": 16, "r": 255, "g": 255, "b": 255, "a": 255 }
+  → session_id: "bool001..."
+
+步骤 2: select_rect { "session_id": "bool001...", "x": 0, "y": 0, "width": 8, "height": 16 }
+  → 左半部分（128 像素）
+
+步骤 3: modify_selection { "x": 0, "y": 0, "width": 16, "height": 8, "mode": "add" }
+  → 增加上半部分 → L 形选区
+
+步骤 4: modify_selection { "x": 4, "y": 4, "width": 8, "height": 8, "mode": "subtract" }
+  → 减去中间区域
+
+步骤 5: draw_rect { "x": 0, "y": 0, "width": 16, "height": 16, "r": 0, "g": 0, "b": 255, "filled": true }
+  → 仅选区形状变蓝
+
+步骤 6: crop { "x": 0, "y": 0, "width": 8, "height": 8 }
+  → 裁剪到左上角 8×8
+```
+
+### 工作流 I：图层分离绘制 + 混合模式（M4）
+
+```
+步骤 1: create_canvas { "width": 16, "height": 16, "r": 0, "g": 0, "b": 0, "a": 255 }
+  → session_id: "layer001..."  （黑色背景）
+
+步骤 2: create_layer { "session_id": "layer001...", "name": "Stars" }
+  → index: 1, layer_count: 2
+
+步骤 3: create_layer { "session_id": "layer001...", "name": "Moon" }
+  → index: 2, layer_count: 3
+
+步骤 4: set_active_layer { "session_id": "layer001...", "index": 1 }
+  → 在 "Stars" 图层上绘制
+
+步骤 5: 在 "Stars" 图层上散布星星
+  set_pixel { "session_id": "layer001...", "x": 2, "y": 2, "r": 255, "g": 255, "b": 0 }
+  set_pixel { "session_id": "layer001...", "x": 5, "y": 1, "r": 255, "g": 255, "b": 0 }
+
+步骤 6: set_active_layer { "session_id": "layer001...", "index": 2 }
+  → 切换到 "Moon" 图层
+
+步骤 7: draw_circle { "session_id": "layer001...", "cx": 8, "cy": 4, "radius": 3, "r": 255, "g": 255, "b": 200, "filled": true }
+  → 在 "Moon" 图层画月亮
+
+步骤 8: set_layer_blend_mode { "session_id": "layer001...", "index": 2, "mode": "screen" }
+  → 月亮使用滤色模式，产生发光效果
+
+步骤 9: set_layer_opacity { "session_id": "layer001...", "index": 1, "opacity": 0.7 }
+  → 星星略微透明
+
+步骤 10: get_session_info { "session_id": "layer001..." }
+  → 查看图层列表确认状态
+
+步骤 11: save_image { "session_id": "layer001...", "file_path": "/output/night_sky.png" }
+步骤 12: close_session { "session_id": "layer001..." }
+```
+
+### 工作流 J：图层蒙版 + 合并（M4）
+
+```
+步骤 1: create_canvas { "width": 8, "height": 8, "r": 255, "g": 255, "b": 255, "a": 255 }
+  → session_id: "mask001..." （白色背景）
+
+步骤 2: create_layer { "session_id": "mask001...", "name": "Pattern" }
+  → index: 1
+
+步骤 3: set_active_layer { "session_id": "mask001...", "index": 1 }
+  → 在 "Pattern" 图层绘制
+
+步骤 4: draw_rect { "session_id": "mask001...", "x": 0, "y": 0, "width": 8, "height": 8, "r": 255, "g": 0, "b": 0, "filled": true }
+  → 红色填充
+
+步骤 5: create_layer_mask { "session_id": "mask001...", "index": 1 }
+  → 创建蒙版
+
+步骤 6: edit_layer_mask { "session_id": "mask001...", "index": 1, "x": 0, "y": 0, "r": 0, "g": 0, "b": 0 }
+  edit_layer_mask { "session_id": "mask001...", "index": 1, "x": 7, "y": 7, "r": 0, "g": 0, "b": 0 }
+  → 隐藏两个角 → 产生圆角效果
+
+步骤 7: save_image { "session_id": "mask001...", "file_path": "/output/masked.png" }
+
+步骤 8: merge_layers { "session_id": "mask001...", "index": 1 }
+  → 合并 "Pattern" ↓ "Background" → layer_count: 1
+
+步骤 9: save_image { "session_id": "mask001...", "file_path": "/output/merged.png" }
+
+步骤 10: close_session { "session_id": "mask001..." }
+```
+
 ---
 
 ## 5. 错误码
@@ -776,8 +1320,15 @@ Palette color 3 updated
 | `Invalid canvas dimensions: W×H (must be > 0)` | 画布尺寸无效 | width 或 height 为 0 |
 | `Nothing to undo` | 无可撤销操作 | 已回退到最早状态 |
 | `Nothing to redo` | 无可重做操作 | 已在最新状态，或撤销后又有新操作 |
+| `No selection` | 无选区可操作 | 在无选区时调用 `invert_selection` |
+| `No selection to modify` | 无选区可修改 | 在无选区时调用 `modify_selection` |
 | `IO error: ...` | 文件读写失败 | 路径不存在 / 权限不足 |
 | `Image processing error: ...` | 图片处理失败 | 文件损坏 / 格式不支持 |
+| `Layer index out of bounds: <i> (total: <n>)` | 图层索引无效 | index ≥ layer_count |
+| `Cannot delete the last layer` | 无法删除唯一图层 | 至少保留一个图层 |
+| `Cannot merge: at least 2 layers required` | 无法执行合并/拼合 | 图中少于 2 个图层 |
+| `Unknown blend mode: "<name>"` | 不支持的混合模式名 | 拼写错误或使用了不存在的模式 |
+| `Layer has no mask` | 图层无蒙版 | `edit_layer_mask` / `remove_layer_mask` 时图层未创建蒙版 |
 
 ---
 
@@ -808,10 +1359,10 @@ RUST_LOG=endless_painter=trace cargo run --release
 
 | 里程碑 | 内容 | 新增工具数 | 状态 |
 |--------|------|-----------|------|
-| M1 | 核心基础 | 11 (已完成) | ✅ |
+| M1 | 核心基础 | 11 | ✅ |
 | M2 | 绘制与颜色 | 8 (flood_fill, draw_line, draw_rect, draw_circle, 调色板×4) | ✅ |
-| M3 | 选区与变换 | ~10 (矩形/魔棒/套索选区, scale, crop, flip, rotate) | ⏳ |
-| M4 | 图层系统 | ~14 (图层增删改排序, 透明度, 混合模式, 蒙版, 调整图层) | ⏳ |
+| M3 | 选区与变换 | 11 (select_rect, select_magic_wand, select_lasso, select_all, deselect, invert_selection, modify_selection, scale, crop, flip, rotate) | ✅ |
+| M4 | 图层系统 | 14 (图层增删改排序, 透明度, 混合模式, 蒙版) | ✅ |
 | M5 | 动画 | ~5 (多帧管理, 帧速率, 精灵表导出) | ⏳ |
 
 ---

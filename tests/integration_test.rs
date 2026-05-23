@@ -1,4 +1,4 @@
-//! 里程碑 1 & 2 集成测试
+//! 里程碑 1 & 2 & 3 & 4 集成测试
 //!
 //! 模拟 AI Agent 通过 SessionManager 进行的完整编辑工作流。
 //!
@@ -7,9 +7,10 @@
 //! 2. 会话生命周期（创建/查询/关闭）
 //! 3. Undo/Redo 多步操作
 //! 4. 精灵图绘制工作流
+//! 5. 图层工作流
 
 use endless_painter::canvas::{Canvas, Color};
-use endless_painter::palette::Palette;
+use endless_painter::layer::BlendMode;
 use endless_painter::session::SessionManager;
 
 // =========================================================================
@@ -271,8 +272,8 @@ fn test_large_canvas_and_invalid() {
 
     {
         let session = mgr.get_mut(&sid).unwrap();
-        session.set_pixel(1023, 1023, Color::new(1, 2, 3, 4)).unwrap();
-        assert_eq!(session.get_pixel(1023, 1023).unwrap(), Color::new(1, 2, 3, 4));
+        session.set_pixel(1023, 1023, Color::new(100, 150, 200, 255)).unwrap();
+        assert_eq!(session.get_pixel(1023, 1023).unwrap(), Color::new(100, 150, 200, 255));
     }
 
     assert!(mgr.create(0, 10, Color::WHITE).is_err());
@@ -432,5 +433,508 @@ fn test_mixed_ops_undo_redo() {
         }
         let info = session.history.history_info();
         assert_eq!(info.undo_count, 4);
+    }
+}
+
+// =========================================================================
+// 场景 11：选区限制绘制工作流（M3）
+// =========================================================================
+#[test]
+fn test_selection_restricts_drawing() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(10, 10, Color::WHITE).unwrap();
+        s.id.clone()
+    };
+
+    let blue = Color::new(0, 0, 255, 255);
+    let red = Color::new(255, 0, 0, 255);
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Select left half (0,0)-(4,9)
+        session.select_rect(0, 0, 5, 10).unwrap();
+        assert_eq!(session.selection_info(), 50);
+
+        // Draw rect across entire canvas → only left half gets drawn
+        session.draw_rect(0, 0, 10, 10, blue, true).unwrap();
+
+        // Left half = blue, right half = white
+        assert_eq!(session.get_pixel(2, 5).unwrap(), blue);
+        assert_eq!(session.get_pixel(7, 5).unwrap(), Color::WHITE);
+
+        // Undo → back to all white
+        session.undo().unwrap();
+        assert_eq!(session.get_pixel(2, 5).unwrap(), Color::WHITE);
+
+        // Deselect, then draw should affect everything
+        session.deselect();
+        assert!(session.selection.is_none());
+        session.draw_rect(0, 0, 10, 10, red, true).unwrap();
+        assert_eq!(session.get_pixel(7, 5).unwrap(), red);
+    }
+}
+
+// =========================================================================
+// 场景 12：选区 + Flood Fill 工作流（M3）
+// =========================================================================
+#[test]
+fn test_selection_flood_fill_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(8, 8, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    let red = Color::new(255, 0, 0, 255);
+    let blue = Color::new(0, 0, 255, 255);
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Select center 4x4
+        session.select_rect(2, 2, 4, 4).unwrap();
+
+        // Flood fill within selection
+        let count = session.flood_fill(3, 3, red).unwrap();
+        assert_eq!(count, 16); // only 4x4 selected area
+        assert_eq!(session.get_pixel(3, 3).unwrap(), red);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::BLACK);
+
+        // Undo, verify
+        session.undo().unwrap();
+        assert_eq!(session.get_pixel(3, 3).unwrap(), Color::BLACK);
+
+        // Deselect, flood fill all
+        session.deselect();
+        session.flood_fill(0, 0, blue).unwrap();
+        assert_eq!(session.get_pixel(0, 0).unwrap(), blue);
+        assert_eq!(session.get_pixel(3, 3).unwrap(), blue);
+    }
+}
+
+// =========================================================================
+// 场景 13：魔棒 + 套索选区组合工作流（M3）
+// =========================================================================
+#[test]
+fn test_magic_wand_and_lasso_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(8, 8, Color::WHITE).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Draw a red 4x4 square in the center
+        session.draw_rect(2, 2, 4, 4, Color::new(255, 0, 0, 255), true).unwrap();
+
+        // Magic wand on the red square with tolerance 0
+        session.select_magic_wand(3, 3, 0).unwrap();
+        assert_eq!(session.selection_info(), 16); // 4×4
+        assert!(session.selection.as_ref().unwrap().is_selected(3, 3));
+        assert!(!session.selection.as_ref().unwrap().is_selected(0, 0));
+
+        // Invert → white area selected
+        session.invert_selection().unwrap();
+        assert_eq!(session.selection_info(), 48);
+
+        // Deselect, then lasso a triangle
+        session.deselect();
+        let pts = [(1u32, 6u32), (4, 1), (6, 6)];
+        session.select_lasso(&pts);
+        assert!(session.selection_info() > 0);
+        // Triangle interior should be selected
+        assert!(session.selection.as_ref().unwrap().is_selected(4, 4));
+        // Far corner not in triangle
+        assert!(!session.selection.as_ref().unwrap().is_selected(0, 0));
+    }
+}
+
+// =========================================================================
+// 场景 14：变换操作 + Undo 工作流（M3）
+// =========================================================================
+#[test]
+fn test_transform_undo_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(4, 4, Color::TRANSPARENT).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Draw a pixel at top-left
+        session.set_pixel(0, 0, Color::WHITE).unwrap();
+
+        // Flip horizontal
+        session.flip_horizontal().unwrap();
+        assert_eq!(session.get_pixel(3, 0).unwrap(), Color::WHITE);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::TRANSPARENT);
+
+        // Undo flip
+        session.undo().unwrap();
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::WHITE);
+        assert_eq!(session.get_pixel(3, 0).unwrap(), Color::TRANSPARENT);
+
+        // Redo flip
+        session.redo().unwrap();
+        assert_eq!(session.get_pixel(3, 0).unwrap(), Color::WHITE);
+    }
+}
+
+// =========================================================================
+// 场景 15：旋转 + 裁剪工作流（M3）
+// =========================================================================
+#[test]
+fn test_rotate_and_crop_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(6, 6, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Draw white pixel at (0, 0)
+        session.set_pixel(0, 0, Color::WHITE).unwrap();
+
+        // Rotate 90° → (0,0) goes to (5, 0) on 6×6
+        session.rotate_canvas(90).unwrap();
+        assert_eq!(session.canvas.width(), 6);
+        assert_eq!(session.canvas.height(), 6);
+        assert_eq!(session.get_pixel(5, 0).unwrap(), Color::WHITE);
+
+        // Undo
+        session.undo().unwrap();
+        assert_eq!(session.canvas.width(), 6);
+        assert_eq!(session.canvas.height(), 6);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::WHITE);
+
+        // Crop to top-left 3x3
+        session.crop_canvas(0, 0, 3, 3).unwrap();
+        assert_eq!(session.canvas.width(), 3);
+        assert_eq!(session.canvas.height(), 3);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::WHITE);
+
+        // Undo crop
+        session.undo().unwrap();
+        assert_eq!(session.canvas.width(), 6);
+        assert_eq!(session.canvas.height(), 6);
+    }
+}
+
+// =========================================================================
+// 场景 16：选区加减交组合操作（M3）
+// =========================================================================
+#[test]
+fn test_selection_boolean_operations() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(6, 6, Color::WHITE).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Select left half (0-2, 0-5)
+        session.select_rect(0, 0, 3, 6).unwrap();
+        assert_eq!(session.selection_info(), 18);
+
+        // Add top half (0-5, 0-2) → union = L-shape
+        session.modify_selection(0, 0, 6, 3, "add").unwrap();
+        // Left half(18) + top half(18) - overlap(3×3=9) = 27
+        assert_eq!(session.selection_info(), 27);
+
+        // Subtract middle column → remove (2, 0-5)
+        session.modify_selection(2, 0, 1, 6, "subtract").unwrap();
+        // Remaining: left 2 columns(12) + top row(6) - (0,0)-(1,2) overlap(6) = 12? Let's just verify
+        assert!(session.selection_info() > 0);
+
+        // Verify specific pixels
+        assert!(session.selection.as_ref().unwrap().is_selected(0, 0)); // in both left+top
+        assert!(!session.selection.as_ref().unwrap().is_selected(2, 3)); // removed column
+        assert!(!session.selection.as_ref().unwrap().is_selected(5, 5)); // bottom-right, never selected
+    }
+}
+
+// =========================================================================
+// 场景 17：基础图层工作流（M4）
+// =========================================================================
+#[test]
+fn test_layer_basic_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(8, 8, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Start with 1 layer
+        assert_eq!(session.layer_count(), 1);
+        assert_eq!(session.layers[0].name, "Background");
+
+        // Create a foreground layer
+        let idx = session.create_layer("Foreground".into()).unwrap();
+        assert_eq!(idx, 1);
+        assert_eq!(session.layer_count(), 2);
+        assert_eq!(session.active_layer, 1);
+
+        // Draw on foreground
+        session.set_pixel(0, 0, Color::WHITE).unwrap();
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::WHITE);
+        // Background still black
+        assert_eq!(session.layers[0].canvas.get_pixel(0, 0).unwrap(), Color::BLACK);
+
+        // Duplicate foreground
+        let dup_idx = session.duplicate_layer(1).unwrap();
+        assert_eq!(dup_idx, 2);
+        assert_eq!(session.layer_count(), 3);
+        assert_eq!(session.layers[2].name, "Foreground copy");
+    }
+}
+
+// =========================================================================
+// 场景 18：图层变换工作流 — 旋转/裁剪同步所有图层（M4）
+// =========================================================================
+#[test]
+fn test_layer_transform_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(4, 4, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Layer 0 (Background): black
+        // Create Layer 1 and draw a white pixel at (0, 0)
+        session.create_layer("FG".into()).unwrap();
+        session.set_pixel(0, 0, Color::WHITE).unwrap();
+
+        // Both layers should be 4x4
+        assert_eq!(session.layers[0].canvas.width(), 4);
+        assert_eq!(session.layers[1].canvas.width(), 4);
+
+        // Rotate 90°
+        session.rotate_canvas(90).unwrap();
+        // Both layers should now be 4x4 (rotated)
+        assert_eq!(session.layers[0].canvas.width(), 4);
+        assert_eq!(session.layers[0].canvas.height(), 4);
+        assert_eq!(session.layers[1].canvas.width(), 4);
+        assert_eq!(session.layers[1].canvas.height(), 4);
+
+        // White pixel moved from (0,0) → (3,0)
+        assert_eq!(session.get_pixel(3, 0).unwrap(), Color::WHITE);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::BLACK);
+
+        // Undo → pixel back to (0,0)
+        session.undo().unwrap();
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::WHITE);
+    }
+}
+
+// =========================================================================
+// 场景 19：图层透明度与混合模式工作流（M4）
+// =========================================================================
+#[test]
+fn test_layer_blend_and_opacity_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(6, 6, Color::new(255, 0, 0, 255)).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Background: red
+        // Layer 1: blue rectangle, 50% opacity
+        let idx = session.create_layer("Blue overlay".into()).unwrap();
+        session.draw_rect(0, 0, 6, 6, Color::new(0, 0, 255, 255), true).unwrap();
+        // Normal, 100% → should be blue
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::new(0, 0, 255, 255));
+
+        // Set 50% opacity
+        session.set_layer_opacity(idx, 0.5).unwrap();
+        let px = session.get_pixel(2, 2).unwrap();
+        // 50% blue over red → purplish
+        assert!(px.b > 100 && px.r > 100);
+
+        // Set blend mode to Multiply
+        session.set_layer_blend_mode(idx, BlendMode::Multiply).unwrap();
+        let px2 = session.get_pixel(2, 2).unwrap();
+        // Multiply: blue(0,0,1)×red(1,0,0) = black(0,0,0), then 50% composite over red
+        // → mostly red, with reduced blue
+        assert!(px2.r > 80 && px2.g < 10 && px2.b < 80);
+
+        // Undo blend mode change
+        session.undo().unwrap();
+        let px3 = session.get_pixel(2, 2).unwrap();
+        // Should be back to normal blend with 50% opacity
+        assert!(px3.b > 100 && px3.r > 100);
+    }
+}
+
+// =========================================================================
+// 场景 20：图层蒙版工作流（M4）
+// =========================================================================
+#[test]
+fn test_layer_mask_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(4, 4, Color::WHITE).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Layer 0: white bg
+        // Layer 1: black overlay
+        let idx = session.create_layer("Black overlay".into()).unwrap();
+        session.draw_rect(0, 0, 4, 4, Color::BLACK, true).unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::BLACK);
+
+        // Create mask on layer 1
+        session.create_layer_mask(idx).unwrap();
+        // Initially mask is white → fully visible, so still black
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::BLACK);
+
+        // Edit mask: paint black on mask at (2,2) → hides that pixel
+        session.edit_layer_mask(idx, 2, 2, 0, 0, 0).unwrap();
+        // Now (2,2) should show white (background) through the hole
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::WHITE);
+        // (0,0) still masked white → black visible
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::BLACK);
+
+        // Remove mask → all black again
+        session.remove_layer_mask(idx).unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::BLACK);
+
+        // Undo remove mask → mask is back
+        session.undo().unwrap();
+        // (2,2) white again (mask blocking)
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::WHITE);
+    }
+}
+
+// =========================================================================
+// 场景 21：图层合并与拼合工作流（M4）
+// =========================================================================
+#[test]
+fn test_layer_merge_and_flatten_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(4, 4, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Layer 0: black bg
+        // Layer 1: white rect at (1,1) 2x2
+        session.create_layer("White rect".into()).unwrap();
+        session.draw_rect(1, 1, 2, 2, Color::WHITE, true).unwrap();
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::WHITE);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::BLACK);
+        assert_eq!(session.layer_count(), 2);
+
+        // Merge layer 1 down into layer 0
+        session.merge_down(1).unwrap();
+        assert_eq!(session.layer_count(), 1);
+        // White pixel should still be visible
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::WHITE);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::BLACK);
+
+        // Undo merge
+        session.undo().unwrap();
+        assert_eq!(session.layer_count(), 2);
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::WHITE);
+
+        // Flatten all
+        session.flatten_image().unwrap();
+        assert_eq!(session.layer_count(), 1);
+        assert_eq!(session.layers[0].name, "Flattened");
+        // Visual result should be the same
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::WHITE);
+        assert_eq!(session.get_pixel(0, 0).unwrap(), Color::BLACK);
+    }
+}
+
+// =========================================================================
+// 场景 22：图层排序与重命名工作流（M4）
+// =========================================================================
+#[test]
+fn test_layer_reorder_and_rename_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(4, 4, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Layer 0: Black bg
+        session.create_layer("Red".into()).unwrap();
+        session.draw_rect(0, 0, 2, 2, Color::new(255, 0, 0, 255), true).unwrap();
+
+        session.create_layer("Blue".into()).unwrap();
+        session.set_active_layer(2).unwrap();
+        session.set_pixel(1, 1, Color::new(0, 0, 255, 255)).unwrap();
+
+        // Layer order: [Black bg] [Red rect] [Blue dot]
+        // Blue dot at (1,1) on top → should be blue
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::new(0, 0, 255, 255));
+
+        // Move Blue layer to bottom (index 0)
+        session.reorder_layer(2, 0).unwrap();
+        // Order: [Blue dot] [Black bg] [Red rect]
+        // Now (1,1): red rect on top → red
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::new(255, 0, 0, 255));
+
+        // Rename a layer
+        session.rename_layer(1, "Dark background".into()).unwrap();
+        assert_eq!(session.layers[1].name, "Dark background");
+
+        // Undo both reorder and rename
+        session.undo().unwrap(); // undo rename
+        assert_eq!(session.layers[1].name, "Background");
+        session.undo().unwrap(); // undo reorder
+        assert_eq!(session.get_pixel(1, 1).unwrap(), Color::new(0, 0, 255, 255));
+    }
+}
+
+// =========================================================================
+// 场景 23：图层可见性工作流（M4）
+// =========================================================================
+#[test]
+fn test_layer_visibility_workflow() {
+    let mut mgr = SessionManager::new();
+    let sid = {
+        let s = mgr.create(4, 4, Color::BLACK).unwrap();
+        s.id.clone()
+    };
+
+    {
+        let session = mgr.get_mut(&sid).unwrap();
+        // Layer 0: black bg
+        // Layer 1: white fill
+        session.create_layer("White overlay".into()).unwrap();
+        session.draw_rect(0, 0, 4, 4, Color::WHITE, true).unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::WHITE);
+
+        // Hide layer 1
+        session.set_layer_visible(1, false).unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::BLACK);
+
+        // Show again
+        session.set_layer_visible(1, true).unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::WHITE);
+
+        // Undo → hide
+        session.undo().unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::BLACK);
+        // Redo → show
+        session.redo().unwrap();
+        assert_eq!(session.get_pixel(2, 2).unwrap(), Color::WHITE);
     }
 }

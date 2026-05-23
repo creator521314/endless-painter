@@ -27,6 +27,27 @@ pub enum PainterError {
     #[error("Nothing to redo")]
     NothingToRedo,
 
+    #[error("No selection active")]
+    NoSelection,
+
+    #[error("No selection to modify — create a selection first")]
+    NoSelectionToModify,
+
+    #[error("Layer not found: {0}")]
+    LayerNotFound(String),
+
+    #[error("Layer index out of bounds: index {index}, total {total}")]
+    LayerIndexOutOfBounds { index: usize, total: usize },
+
+    #[error("Cannot delete the last layer")]
+    CannotDeleteLastLayer,
+
+    #[error("Cannot merge fewer than 2 layers")]
+    CannotMergeFewerThanTwo,
+
+    #[error("Unknown blend mode: {0}")]
+    UnknownBlendMode(String),
+
     #[error("{0}")]
     Other(String),
 }

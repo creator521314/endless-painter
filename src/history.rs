@@ -1,10 +1,12 @@
 use crate::canvas::{Canvas, CanvasSnapshot};
+use crate::layer::LayersState;
 
 // ---------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------
 
-/// A multi-step undo/redo history based on canvas snapshots.
+/// A multi-step undo/redo history based on canvas snapshots + optional
+/// layer-stack snapshots.
 ///
 /// ## Design
 ///
@@ -28,6 +30,11 @@ use crate::canvas::{Canvas, CanvasSnapshot};
 /// redo → None (at newest state)
 /// ```
 ///
+/// ## Layer snapshots (M4)
+/// Each entry may optionally carry a `LayersState` snapshot. When present,
+/// undo/redo returns it alongside the canvas snapshot so the session can
+/// restore the full layer stack.
+///
 /// ## Record semantics
 /// - `record(desc, canvas)` **appends** a new checkpoint representing the
 ///   current canvas state **after** a successful operation.
@@ -50,6 +57,18 @@ pub struct History {
 struct HistoryEntry {
     description: String,
     snapshot: CanvasSnapshot,
+    /// Full layer-stack state (Milestone 4). Present when the session
+    /// has layers and the operation affected layer state.
+    layers_state: Option<LayersState>,
+}
+
+/// Result of an undo or redo operation.
+#[derive(Debug)]
+pub struct RestoreResult<'a> {
+    /// Canvas state to restore (always present).
+    pub snapshot: &'a CanvasSnapshot,
+    /// Layer stack state (present when layers were active).
+    pub layers_state: Option<&'a LayersState>,
 }
 
 impl History {
@@ -66,10 +85,28 @@ impl History {
     ///
     /// Call this **after** a successful operation.
     pub fn record(&mut self, description: impl Into<String>, canvas: &Canvas) {
+        self.record_inner(description, canvas, None);
+    }
+
+    /// Record canvas + layers state as a new checkpoint.
+    pub fn record_with_layers(
+        &mut self,
+        description: impl Into<String>,
+        canvas: &Canvas,
+        layers_state: LayersState,
+    ) {
+        self.record_inner(description, canvas, Some(layers_state));
+    }
+
+    fn record_inner(
+        &mut self,
+        description: impl Into<String>,
+        canvas: &Canvas,
+        layers_state: Option<LayersState>,
+    ) {
         let snap = canvas.snapshot();
 
-        // If we're not at the tip (user has undone some steps),
-        // discard the redo entries.
+        // If we're not at the tip, discard the redo entries.
         if self.position + 1 < self.entries.len() {
             self.entries.truncate(self.position + 1);
         }
@@ -77,6 +114,7 @@ impl History {
         self.entries.push(HistoryEntry {
             description: description.into(),
             snapshot: snap,
+            layers_state,
         });
         self.position = self.entries.len() - 1;
 
@@ -95,24 +133,41 @@ impl History {
         self.record(description, canvas);
     }
 
+    /// Record initial state with layer info.
+    pub fn record_initial_with_layers(
+        &mut self,
+        description: impl Into<String>,
+        canvas: &Canvas,
+        layers_state: LayersState,
+    ) {
+        assert!(self.entries.is_empty(), "record_initial called on non-empty history");
+        self.record_with_layers(description, canvas, layers_state);
+    }
+
     /// Undo the last modification.
-    /// Returns the canvas state to restore, or `None` if at the oldest state.
-    pub fn undo(&mut self) -> Option<&CanvasSnapshot> {
+    /// Returns the state to restore, or `None` if at the oldest state.
+    pub fn undo(&mut self) -> Option<RestoreResult<'_>> {
         if self.position == 0 {
             return None;
         }
         self.position -= 1;
-        Some(&self.entries[self.position].snapshot)
+        Some(RestoreResult {
+            snapshot: &self.entries[self.position].snapshot,
+            layers_state: self.entries[self.position].layers_state.as_ref(),
+        })
     }
 
     /// Redo a previously undone modification.
-    /// Returns the canvas state to restore, or `None` if at the newest state.
-    pub fn redo(&mut self) -> Option<&CanvasSnapshot> {
+    /// Returns the state to restore, or `None` if at the newest state.
+    pub fn redo(&mut self) -> Option<RestoreResult<'_>> {
         if self.position + 1 >= self.entries.len() {
             return None;
         }
         self.position += 1;
-        Some(&self.entries[self.position].snapshot)
+        Some(RestoreResult {
+            snapshot: &self.entries[self.position].snapshot,
+            layers_state: self.entries[self.position].layers_state.as_ref(),
+        })
     }
 
     /// Whether undo is available.
@@ -202,28 +257,28 @@ mod tests {
         assert_eq!(canvas.get_pixel(1, 1).unwrap(), Color::BLACK);
 
         // Undo 1: back to "set white" = white at (0,0) only
-        let snap = history.undo().unwrap();
-        canvas.restore(snap);
+        let rr = history.undo().unwrap();
+        canvas.restore(rr.snapshot);
         assert_eq!(canvas.get_pixel(0, 0).unwrap(), Color::WHITE);
         assert_eq!(canvas.get_pixel(1, 1).unwrap(), Color::TRANSPARENT);
 
         // Undo 2: back to "initial" = transparent
-        let snap = history.undo().unwrap();
-        canvas.restore(snap);
+        let rr = history.undo().unwrap();
+        canvas.restore(rr.snapshot);
         assert_eq!(canvas.get_pixel(0, 0).unwrap(), Color::TRANSPARENT);
 
         // Undo 3: nothing more
         assert!(history.undo().is_none());
 
         // Redo 1: "set white" = white at (0,0)
-        let snap = history.redo().unwrap();
-        canvas.restore(snap);
+        let rr = history.redo().unwrap();
+        canvas.restore(rr.snapshot);
         assert_eq!(canvas.get_pixel(0, 0).unwrap(), Color::WHITE);
         assert_eq!(canvas.get_pixel(1, 1).unwrap(), Color::TRANSPARENT);
 
         // Redo 2: "set black" = white + black
-        let snap = history.redo().unwrap();
-        canvas.restore(snap);
+        let rr = history.redo().unwrap();
+        canvas.restore(rr.snapshot);
         assert_eq!(canvas.get_pixel(0, 0).unwrap(), Color::WHITE);
         assert_eq!(canvas.get_pixel(1, 1).unwrap(), Color::BLACK);
 

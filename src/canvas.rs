@@ -431,6 +431,126 @@ impl Canvas {
     }
 
     // ------------------------------------------------------------------
+    // Transforms (Milestone 3)
+    // ------------------------------------------------------------------
+
+    /// Scale the canvas to `new_w × new_h` using nearest-neighbour sampling.
+    pub fn scale(&self, new_w: u32, new_h: u32) -> Result<Self, PainterError> {
+        if new_w == 0 || new_h == 0 {
+            return Err(PainterError::InvalidDimensions {
+                width: new_w,
+                height: new_h,
+            });
+        }
+        let mut out = Canvas::new(new_w, new_h, Color::TRANSPARENT)?;
+        for dst_y in 0..new_h {
+            let src_y = (dst_y as f64 * self.height as f64 / new_h as f64) as u32;
+            let src_y = src_y.min(self.height.saturating_sub(1));
+            for dst_x in 0..new_w {
+                let src_x = (dst_x as f64 * self.width as f64 / new_w as f64) as u32;
+                let src_x = src_x.min(self.width.saturating_sub(1));
+                let color = self.get_pixel(src_x, src_y)?;
+                out.set_pixel(dst_x, dst_y, color)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Crop the canvas to the rectangle `(x, y, w, h)`.
+    pub fn crop(&self, x: u32, y: u32, w: u32, h: u32) -> Result<Self, PainterError> {
+        if w == 0 || h == 0 {
+            return Err(PainterError::InvalidDimensions {
+                width: w,
+                height: h,
+            });
+        }
+        if x + w > self.width || y + h > self.height {
+            return Err(PainterError::OutOfBounds {
+                x: x + w - 1,
+                y: y + h - 1,
+                w: self.width,
+                h: self.height,
+            });
+        }
+        let mut out = Canvas::new(w, h, Color::TRANSPARENT)?;
+        for py in y..y + h {
+            for px in x..x + w {
+                let color = self.get_pixel(px, py)?;
+                out.set_pixel(px - x, py - y, color)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Flip the canvas horizontally (mirror left↔right), in-place.
+    pub fn flip_horizontal(&mut self) {
+        for y in 0..self.height {
+            for x in 0..self.width / 2 {
+                let left_idx = self.pixel_index(x, y).unwrap();
+                let right_idx = self.pixel_index(self.width - 1 - x, y).unwrap();
+
+                // swap 4 bytes
+                for k in 0..4 {
+                    self.pixels.swap(left_idx + k, right_idx + k);
+                }
+            }
+        }
+    }
+
+    /// Flip the canvas vertically (mirror top↔bottom), in-place.
+    pub fn flip_vertical(&mut self) {
+        for y in 0..self.height / 2 {
+            for x in 0..self.width {
+                let top_idx = self.pixel_index(x, y).unwrap();
+                let bot_idx = self.pixel_index(x, self.height - 1 - y).unwrap();
+
+                for k in 0..4 {
+                    self.pixels.swap(top_idx + k, bot_idx + k);
+                }
+            }
+        }
+    }
+
+    /// Rotate the canvas by `90°` clockwise. Returns a new canvas.
+    pub fn rotate_90(&self) -> Result<Self, PainterError> {
+        let mut out = Canvas::new(self.height, self.width, Color::TRANSPARENT)?;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let color = self.get_pixel(x, y)?;
+                // 90° CW: (x, y) → (H-1-y, x)
+                out.set_pixel(self.height - 1 - y, x, color)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Rotate the canvas by `180°`. Returns a new canvas.
+    pub fn rotate_180(&self) -> Result<Self, PainterError> {
+        let mut out = Canvas::new(self.width, self.height, Color::TRANSPARENT)?;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let color = self.get_pixel(x, y)?;
+                // 180°: (x, y) → (W-1-x, H-1-y)
+                out.set_pixel(self.width - 1 - x, self.height - 1 - y, color)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Rotate the canvas by `270°` clockwise (or `90°` CCW). Returns a new canvas.
+    pub fn rotate_270(&self) -> Result<Self, PainterError> {
+        let mut out = Canvas::new(self.height, self.width, Color::TRANSPARENT)?;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let color = self.get_pixel(x, y)?;
+                // 270° CW: (x, y) → (y, W-1-x)
+                out.set_pixel(y, self.width - 1 - x, color)?;
+            }
+        }
+        Ok(out)
+    }
+
+    // ------------------------------------------------------------------
     // Accessors
     // ------------------------------------------------------------------
 
@@ -689,5 +809,104 @@ mod tests {
         assert!(count > 0);
         // Center should be transparent (stroke only)
         assert_eq!(c.get_pixel(5, 5).unwrap(), Color::TRANSPARENT);
+    }
+
+    // ---- M3: transforms ----
+
+    #[test]
+    fn test_flip_horizontal() {
+        let mut c = Canvas::new(4, 2, Color::TRANSPARENT).unwrap();
+        c.set_pixel(0, 0, Color::WHITE).unwrap();
+        c.set_pixel(3, 0, Color::BLACK).unwrap();
+        c.flip_horizontal();
+        assert_eq!(c.get_pixel(3, 0).unwrap(), Color::WHITE);
+        assert_eq!(c.get_pixel(0, 0).unwrap(), Color::BLACK);
+    }
+
+    #[test]
+    fn test_flip_vertical() {
+        let mut c = Canvas::new(2, 4, Color::TRANSPARENT).unwrap();
+        c.set_pixel(0, 0, Color::WHITE).unwrap();
+        c.set_pixel(0, 3, Color::BLACK).unwrap();
+        c.flip_vertical();
+        assert_eq!(c.get_pixel(0, 3).unwrap(), Color::WHITE);
+        assert_eq!(c.get_pixel(0, 0).unwrap(), Color::BLACK);
+    }
+
+    #[test]
+    fn test_rotate_90() {
+        let c = {
+            let mut c = Canvas::new(4, 2, Color::TRANSPARENT).unwrap();
+            c.set_pixel(0, 0, Color::WHITE).unwrap();
+            c
+        };
+        let r = c.rotate_90().unwrap();
+        // 4×2 → 2×4. (0,0)→(H-1-0,0)=(1,0)
+        assert_eq!(r.width(), 2);
+        assert_eq!(r.height(), 4);
+        assert_eq!(r.get_pixel(1, 0).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_rotate_180() {
+        let c = {
+            let mut c = Canvas::new(4, 4, Color::TRANSPARENT).unwrap();
+            c.set_pixel(0, 0, Color::WHITE).unwrap();
+            c
+        };
+        let r = c.rotate_180().unwrap();
+        assert_eq!(r.width(), 4);
+        assert_eq!(r.height(), 4);
+        assert_eq!(r.get_pixel(3, 3).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_rotate_270() {
+        let c = {
+            let mut c = Canvas::new(4, 2, Color::TRANSPARENT).unwrap();
+            c.set_pixel(0, 0, Color::WHITE).unwrap();
+            c
+        };
+        let r = c.rotate_270().unwrap();
+        // 4×2 → 2×4. (0,0)→(0,W-1-0)=(0,3)
+        assert_eq!(r.width(), 2);
+        assert_eq!(r.height(), 4);
+        assert_eq!(r.get_pixel(0, 3).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_crop() {
+        let c = {
+            let mut c = Canvas::new(6, 6, Color::WHITE).unwrap();
+            c.set_pixel(2, 2, Color::BLACK).unwrap();
+            c.set_pixel(5, 5, Color::BLACK).unwrap();
+            c
+        };
+        let cropped = c.crop(1, 1, 3, 3).unwrap();
+        assert_eq!(cropped.width(), 3);
+        assert_eq!(cropped.height(), 3);
+        // original (2,2) → cropped (1,1)
+        assert_eq!(cropped.get_pixel(1, 1).unwrap(), Color::BLACK);
+        // original (0,0) is outside crop
+        assert_eq!(cropped.get_pixel(0, 0).unwrap(), Color::WHITE);
+    }
+
+    #[test]
+    fn test_scale_nearest() {
+        let c = {
+            let mut c = Canvas::new(2, 2, Color::BLACK).unwrap();
+            c.set_pixel(0, 0, Color::WHITE).unwrap();
+            c
+        };
+        let s = c.scale(4, 4).unwrap();
+        assert_eq!(s.width(), 4);
+        assert_eq!(s.height(), 4);
+        // Nearest-neighbor: (0,0) maps to top-left quadrant
+        assert_eq!(s.get_pixel(0, 0).unwrap(), Color::WHITE);
+        assert_eq!(s.get_pixel(0, 1).unwrap(), Color::WHITE);
+        assert_eq!(s.get_pixel(1, 0).unwrap(), Color::WHITE);
+        assert_eq!(s.get_pixel(1, 1).unwrap(), Color::WHITE);
+        // Remaining should be black
+        assert_eq!(s.get_pixel(3, 3).unwrap(), Color::BLACK);
     }
 }
